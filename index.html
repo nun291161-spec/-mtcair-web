@@ -82,6 +82,8 @@
     if (!d || d.mtc !== 1) return;
     app = ev.source;
     if (d.type === 'hello') return tell({ type: 'wrapper', standalone: standalone, ios: isIOS });
+    // แอปบอกว่ามีเวอร์ชันใหม่: โหลดหน้าใหม่ทั้งหน้า ได้เวอร์ชันล่าสุดทันที ไม่ต้องลบไอคอนแล้วเพิ่มใหม่
+    if (d.type === 'reload') { try { var f = document.querySelector('iframe'); f.src = f.src.split('#')[0].split('?')[0] + '?v=' + Date.now(); } catch (e) { location.reload(); } return; }
     if (d.type === 'push-config' && d.config && d.vapidKey) { cfg = { config: d.config, vapidKey: d.vapidKey }; return start(false); }
     if (d.type === 'push-ask') { if (!cfg) return; if (canPush() && Notification.permission === 'default') return ask(); return start(true); }
     if (d.type === 'push-bar' && cfg && canPush() && Notification.permission === 'default') document.getElementById('ask').hidden = false;
