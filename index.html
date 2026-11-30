@@ -14,7 +14,7 @@
 <meta property="og:title" content="MTC AIR SERVICE">
 <meta property="og:image" content="icon-512.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #071E44; }
+  html, body { margin: 0; height: 100%; background: #071E44; overscroll-behavior: none; }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #FFFFFF; }
   .fallback { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; padding: 6px 12px; text-align: center; font: 12px sans-serif; color: #BCD3EE; background: rgba(7, 30, 68, .9); }
   .fallback a { color: #FFFFFF; }
@@ -29,7 +29,7 @@
 </style>
 </head>
 <body>
-<iframe src="https://script.google.com/macros/s/AKfycbwEtrl-oNqdgcgZ6WLYd-HfPNtx5CvwVefziznCSROY05mHHaUauCQQytuNIpc-6XFysg/exec" title="MTC AIR" allow="clipboard-write; camera; fullscreen; geolocation" allowfullscreen></iframe>
+<iframe src="https://script.google.com/macros/s/AKfycbwEtrl-oNqdgcgZ6WLYd-HfPNtx5CvwVefziznCSROY05mHHaUauCQQytuNIpc-6XFysg/exec" title="MTC AIR" allow="clipboard-write; camera; fullscreen; geolocation; autoplay" allowfullscreen></iframe>
 <div class="fallback" id="fb" hidden>เปิดไม่ขึ้น? <a href="https://script.google.com/macros/s/AKfycbwEtrl-oNqdgcgZ6WLYd-HfPNtx5CvwVefziznCSROY05mHHaUauCQQytuNIpc-6XFysg/exec" target="_top">กดที่นี่เพื่อเปิดระบบโดยตรง</a></div>
 <div class="push-ask" id="ask" hidden><b>🔔 เปิดการแจ้งเตือน งานใหม่จะเด้งแม้ปิดแอป</b><button type="button" class="yes" id="askYes">เปิด</button><button type="button" class="no" id="askNo">ไว้ก่อน</button></div>
 <script>
@@ -83,6 +83,12 @@
     document.getElementById('ask').hidden = true;
     try { sessionStorage.setItem('askSkip', '1'); } catch (e) {}
   });
+  // แจ้งเตือนเข้าตอนเปิดแอปอยู่: ส่งต่อให้ระบบในกรอบ ดังและสั่นทันที
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) {
+    if (ev.data && ev.data.mtcPush) tell({ type: 'push', title: String(ev.data.title || ''), body: String(ev.data.body || '') });
+  });
+  // เครื่องที่เคยเปิดแจ้งเตือนแล้ว อัปเดตไฟล์แจ้งเตือน (โลโก้ เสียง) ให้เอง
+  if ('serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (r) { r.update(); }).catch(function () {});
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || d.mtc !== 1) return;
@@ -93,7 +99,7 @@
       if (!('geolocation' in navigator)) return tell({ type: 'geo-err', id: d.id, code: 0 });
       navigator.geolocation.getCurrentPosition(function (p) {
         tell({ type: 'geo', id: d.id, lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
-      }, function (e) { tell({ type: 'geo-err', id: d.id, code: e && e.code || 0 }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      }, function (e) { tell({ type: 'geo-err', id: d.id, code: e && e.code || 0 }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 });
       return;
     }
     // แอปบอกว่ามีเวอร์ชันใหม่: โหลดหน้าใหม่ทั้งหน้า ได้เวอร์ชันล่าสุดทันที ไม่ต้องลบไอคอนแล้วเพิ่มใหม่
