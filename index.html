@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MTC AIR</title>
 <meta name="theme-color" content="#071E44">
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://script.googleusercontent.com">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
@@ -24,17 +26,29 @@
   .push-ask button { border: 0; border-radius: 12px; padding: 12px 14px; font: 700 15px sans-serif; cursor: pointer; }
   .push-ask .yes { background: #2E86E0; color: #FFFFFF; }
   .push-ask .no { background: transparent; color: #BCD3EE; }
+  /* หน้ารอเปิดแอป: เห็นโลโก้ทันที ไม่เป็นจอขาวตอนเน็ตช้า */
+  .splash { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 18px; background: #FFFFFF; color: #0B2A5C; font: 600 15px/1.4 sans-serif; transition: opacity .25s; }
+  .splash img { width: 128px; height: 128px; }
+  .splash i { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #D3E3F7; border-top-color: #2E86E0; animation: sp .8s linear infinite; }
+  .splash.out { opacity: 0; pointer-events: none; }
+  @keyframes sp { to { transform: rotate(360deg); } }
   /* ซ่อนจริงเมื่อสั่งซ่อน (ไม่ให้แถบค้างบังปุ่ม) */
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <iframe src="https://script.google.com/macros/s/AKfycbwEtrl-oNqdgcgZ6WLYd-HfPNtx5CvwVefziznCSROY05mHHaUauCQQytuNIpc-6XFysg/exec" title="MTC AIR" allow="clipboard-write; camera; fullscreen; geolocation; autoplay" allowfullscreen></iframe>
+<div class="splash" id="splash"><img src="icon-192.png?v=2" alt="MTC AIR"><i></i><span>กำลังเปิดแอป…</span></div>
 <div class="fallback" id="fb" hidden>เปิดไม่ขึ้น? <a href="https://script.google.com/macros/s/AKfycbwEtrl-oNqdgcgZ6WLYd-HfPNtx5CvwVefziznCSROY05mHHaUauCQQytuNIpc-6XFysg/exec" target="_top">กดที่นี่เพื่อเปิดระบบโดยตรง</a></div>
 <div class="push-ask" id="ask" hidden><b>🔔 เปิดการแจ้งเตือน งานใหม่จะเด้งแม้ปิดแอป</b><button type="button" class="yes" id="askYes">เปิด</button><button type="button" class="no" id="askNo">ไว้ก่อน</button></div>
 <script>
   var fb = document.getElementById('fb'), loaded = false;
-  document.querySelector('iframe').addEventListener('load', function () { loaded = true; fb.hidden = true; });
+  document.querySelector('iframe').addEventListener('load', function () { loaded = true; fb.hidden = true; setTimeout(splashOff, 1200); });
+  // ปิดหน้ารอเมื่อแอปพร้อม (แอปทักมา) หรือกรอบโหลดเสร็จ · กันค้าง ไม่เกิน 15 วินาที
+  var splash = document.getElementById('splash'), spT = 0;
+  function splashOff() { splash.classList.add('out'); clearTimeout(spT); }
+  function splashOn() { splash.classList.remove('out'); clearTimeout(spT); spT = setTimeout(splashOff, 15000); }
+  splashOn();
   setTimeout(function () { if (!loaded) fb.hidden = false; }, 8000);
 
   /* ---------- แจ้งเตือนแบบแอป ----------
@@ -93,17 +107,28 @@
     var d = ev.data;
     if (!d || d.mtc !== 1) return;
     app = ev.source;
+    if (d.type !== 'reload') splashOff();
     if (d.type === 'hello') return tell({ type: 'wrapper', standalone: standalone, ios: isIOS, geo: 'geolocation' in navigator });
     // ตำแหน่ง GPS: ระบบในกรอบขอตำแหน่งเองไม่ได้ หน้านี้ขอให้ (มือถือถามอนุญาตครั้งแรก) แล้วส่งกลับไป
     if (d.type === 'geo-get') {
       if (!('geolocation' in navigator)) return tell({ type: 'geo-err', id: d.id, code: 0 });
+      // best = เอาค่าที่แม่นที่สุดใน 8 วินาที (ได้ไม่เกิน 15 เมตรแล้วพอ)
+      if (d.best && navigator.geolocation.watchPosition) {
+        var top1 = null, fin = false, wid = 0, tm = 0, end = function (code) {
+          if (fin) return; fin = true; clearTimeout(tm); try { navigator.geolocation.clearWatch(wid); } catch (e) {}
+          if (top1) tell({ type: 'geo', id: d.id, lat: top1.latitude, lng: top1.longitude, acc: top1.accuracy }); else tell({ type: 'geo-err', id: d.id, code: code || 0 });
+        };
+        tm = setTimeout(function () { if (top1) end(); else tm = setTimeout(function () { end(3); }, 7000); }, 8000);
+        wid = navigator.geolocation.watchPosition(function (p) { if (!top1 || p.coords.accuracy < top1.accuracy) top1 = p.coords; if (top1.accuracy <= 15) end(); }, function (e) { if (e && e.code === 1) end(1); else if (!top1) end(e && e.code); }, { enableHighAccuracy: true, timeout: 14000, maximumAge: 0 });
+        return;
+      }
       navigator.geolocation.getCurrentPosition(function (p) {
         tell({ type: 'geo', id: d.id, lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
       }, function (e) { tell({ type: 'geo-err', id: d.id, code: e && e.code || 0 }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 });
       return;
     }
     // แอปบอกว่ามีเวอร์ชันใหม่: โหลดหน้าใหม่ทั้งหน้า ได้เวอร์ชันล่าสุดทันที ไม่ต้องลบไอคอนแล้วเพิ่มใหม่
-    if (d.type === 'reload') { try { var f = document.querySelector('iframe'); f.src = f.src.split('#')[0].split('?')[0] + '?v=' + Date.now(); } catch (e) { location.reload(); } return; }
+    if (d.type === 'reload') { splashOn(); try { var f = document.querySelector('iframe'); f.src = f.src.split('#')[0].split('?')[0] + '?v=' + Date.now(); } catch (e) { location.reload(); } return; }
     if (d.type === 'push-config' && d.config && d.vapidKey) { cfg = { config: d.config, vapidKey: d.vapidKey }; return start(false); }
     // ผู้ใช้กดปุ่ม "เปิดการแจ้งเตือน" ในระบบ
     if (d.type === 'push-ask') { if (!cfg) return; if (canPush() && Notification.permission === 'default') return ask(); return start(true); }
