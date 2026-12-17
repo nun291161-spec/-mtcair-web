@@ -34,6 +34,8 @@
   @keyframes sp { to { transform: rotate(360deg); } }
   /* ซ่อนจริงเมื่อสั่งซ่อน (ไม่ให้แถบค้างบังปุ่ม) */
   [hidden] { display: none !important; }
+  /* เวอร์ชันใหม่โหลดอยู่ข้างหลัง (มองไม่เห็น) พร้อมแล้วค่อยสลับขึ้นมาแทน */
+  iframe.next { visibility: hidden; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -103,6 +105,29 @@
   });
   // เครื่องที่เคยเปิดแจ้งเตือนแล้ว อัปเดตไฟล์แจ้งเตือน (โลโก้ เสียง) ให้เอง
   if ('serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (r) { r.update(); }).catch(function () {});
+  /* ---------- อัปเดตเวอร์ชันแบบไม่สะดุด ----------
+     โหลดแอปเวอร์ชันใหม่ไว้ข้างหลัง (ตัวเดิมใช้ต่อได้) พร้อมแล้วถามตัวเดิมว่าว่างไหม (ไม่ได้กรอกค้าง) แล้วสลับทันที ไม่ต้องเข้าระบบใหม่
+     โหลดไม่ขึ้นใน 45 วินาที: ทิ้งตัวใหม่ ใช้ตัวเดิมต่อ (แอปจะลองใหม่เองทีหลัง) */
+  var cur = document.querySelector('iframe'), nextF = null, nextT = 0;
+  function swapStart() {
+    if (nextF) return;
+    nextF = cur.cloneNode(false);
+    nextF.className = 'next';
+    nextF.src = cur.src.split('#')[0].split('?')[0] + '?v=' + Date.now();
+    cur.parentNode.insertBefore(nextF, cur);
+    nextT = setTimeout(swapAbort, 45000);
+  }
+  function swapAbort() { if (!nextF) return; clearTimeout(nextT); try { nextF.remove(); } catch (e) {} nextF = null; }
+  function swapAsk() { try { cur.contentWindow.postMessage({ mtc: 1, type: 'swap-ask' }, '*'); } catch (e) { swapGo(); } }
+  function swapGo() {
+    if (!nextF) return;
+    clearTimeout(nextT);
+    var old = cur; cur = nextF; nextF = null;
+    cur.className = ''; app = cur.contentWindow;
+    try { old.remove(); } catch (e) {}
+    splashOff();
+    tell({ type: 'swapped' });
+  }
   var geoLast = null;
   function geoKeep(c) { geoLast = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, t: Date.now() }; }
   var navArmed = false;
@@ -114,9 +139,16 @@
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || d.mtc !== 1) return;
-    app = ev.source;
-    if (d.type !== 'reload') splashOff();
-    if (d.type === 'hello') return tell({ type: 'wrapper', standalone: standalone, ios: isIOS, geo: 'geolocation' in navigator, nav: 1 });
+    // ตอบกลับกรอบที่ถามมาโดยตรง (ระหว่างสลับเวอร์ชันมีสองกรอบชั่วคราว)
+    var src = ev.source, reply = function (m) { try { src.postMessage(Object.assign({ mtc: 1 }, m), '*'); } catch (e) {} };
+    var fromNext = nextF && src === nextF.contentWindow;
+    // ตัวใหม่ที่โหลดอยู่ข้างหลัง: พร้อมแล้ว ถามตัวเดิมว่าสลับได้ไหม
+    if (fromNext && (d.type === 'hello' || d.type === 'ready')) { if (d.type === 'hello') reply({ type: 'wrapper', standalone: standalone, ios: isIOS, geo: 'geolocation' in navigator, nav: 1, swap: 1 }); return swapAsk(); }
+    if (d.type === 'swap-go') { if (src === cur.contentWindow) swapGo(); return; }
+    if (!fromNext) app = src;
+    if (d.type !== 'reload' && !fromNext) splashOff();
+    if (d.type === 'ready') return;
+    if (d.type === 'hello') return reply({ type: 'wrapper', standalone: standalone, ios: isIOS, geo: 'geolocation' in navigator, nav: 1, swap: 1 });
     // จำการเข้าระบบไว้ที่หน้านี้ด้วย (ที่เก็บในกรอบ Google อาจถูกล้างเมื่อสลับไปแอปอื่น) · รับ/ส่งเฉพาะกับระบบของ Google เท่านั้น
     if (/^keep-/.test(d.type)) {
       if (!/^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|script\.google\.com)$/.test(ev.origin)) return;
@@ -131,14 +163,14 @@
     if (d.type === 'nav-arm') { if (!navArmed) { navArmed = true; try { history.pushState({ mtcNav: Date.now() }, ''); } catch (e) { navArmed = false; } } return; }
     // ตำแหน่ง GPS: ระบบในกรอบขอตำแหน่งเองไม่ได้ หน้านี้ขอให้ (มือถือถามอนุญาตครั้งแรก) แล้วส่งกลับไป
     if (d.type === 'geo-get') {
-      if (!('geolocation' in navigator)) return tell({ type: 'geo-err', id: d.id, code: 0 });
+      if (!('geolocation' in navigator)) return reply({ type: 'geo-err', id: d.id, code: 0 });
       // ใช้ตำแหน่งล่าสุดซ้ำ (ไม่เกิน 1 นาที / แบบแม่นไม่เกิน 20 วินาที) ไม่ต้องถามเครื่องบ่อย ๆ มือถือจึงไม่ถามอนุญาตซ้ำ
-      if (geoLast && Date.now() - geoLast.t < (d.best ? 20000 : 60000) && (!d.best || geoLast.acc <= 25)) return tell({ type: 'geo', id: d.id, lat: geoLast.lat, lng: geoLast.lng, acc: geoLast.acc });
+      if (geoLast && Date.now() - geoLast.t < (d.best ? 20000 : 60000) && (!d.best || geoLast.acc <= 25)) return reply({ type: 'geo', id: d.id, lat: geoLast.lat, lng: geoLast.lng, acc: geoLast.acc });
       // best = เอาค่าที่แม่นที่สุดใน 8 วินาที (ได้ไม่เกิน 15 เมตรแล้วพอ)
       if (d.best && navigator.geolocation.watchPosition) {
         var top1 = null, fin = false, wid = 0, tm = 0, end = function (code) {
           if (fin) return; fin = true; clearTimeout(tm); try { navigator.geolocation.clearWatch(wid); } catch (e) {}
-          if (top1) { geoKeep(top1); tell({ type: 'geo', id: d.id, lat: top1.latitude, lng: top1.longitude, acc: top1.accuracy }); } else tell({ type: 'geo-err', id: d.id, code: code || 0 });
+          if (top1) { geoKeep(top1); reply({ type: 'geo', id: d.id, lat: top1.latitude, lng: top1.longitude, acc: top1.accuracy }); } else reply({ type: 'geo-err', id: d.id, code: code || 0 });
         };
         tm = setTimeout(function () { if (top1) end(); else tm = setTimeout(function () { end(3); }, 7000); }, 8000);
         wid = navigator.geolocation.watchPosition(function (p) { if (!top1 || p.coords.accuracy < top1.accuracy) top1 = p.coords; if (top1.accuracy <= 15) end(); }, function (e) { if (e && e.code === 1) end(1); else if (!top1) end(e && e.code); }, { enableHighAccuracy: true, timeout: 14000, maximumAge: 0 });
@@ -146,12 +178,14 @@
       }
       navigator.geolocation.getCurrentPosition(function (p) {
         geoKeep(p.coords);
-        tell({ type: 'geo', id: d.id, lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
-      }, function (e) { tell({ type: 'geo-err', id: d.id, code: e && e.code || 0 }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 });
+        reply({ type: 'geo', id: d.id, lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
+      }, function (e) { reply({ type: 'geo-err', id: d.id, code: e && e.code || 0 }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 });
       return;
     }
     // แอปบอกว่ามีเวอร์ชันใหม่: โหลดหน้าใหม่ทั้งหน้า ได้เวอร์ชันล่าสุดทันที ไม่ต้องลบไอคอนแล้วเพิ่มใหม่
-    if (d.type === 'reload') { splashOn(); try { var f = document.querySelector('iframe'); f.src = f.src.split('#')[0].split('?')[0] + '?v=' + Date.now(); } catch (e) { location.reload(); } return; }
+    // แอปรุ่นใหม่ขอแบบไม่สะดุด: โหลดตัวใหม่ไว้ข้างหลัง ไม่ขึ้นหน้ารอ
+    if (d.type === 'reload' && d.swap) return swapStart();
+    if (d.type === 'reload') { splashOn(); try { swapAbort(); var f = cur; f.src = f.src.split('#')[0].split('?')[0] + '?v=' + Date.now(); } catch (e) { location.reload(); } return; }
     if (d.type === 'push-config' && d.config && d.vapidKey) { cfg = { config: d.config, vapidKey: d.vapidKey }; return start(false); }
     // ผู้ใช้กดปุ่ม "เปิดการแจ้งเตือน" ในระบบ
     if (d.type === 'push-ask') { if (!cfg) return; if (canPush() && Notification.permission === 'default') return ask(); return start(true); }
